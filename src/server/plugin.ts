@@ -81,7 +81,7 @@ export interface PlatformAuthOptions {
   fetch?: typeof fetch;
 }
 
-const DEV_PRODUCT_NAMES: Record<ProductKey, string> = { novelist: 'Dispositio Novelist', quest: 'Dispositio Quest' };
+const DEV_PRODUCT_NAMES: Record<ProductKey, string> = { novelist: 'Dispositio', quest: 'Dispositio Quest' };
 
 export const DEV_USER: PlatformUser = { id: '00000000-0000-4000-8000-000000000001', displayName: 'Entwicklung', avatarUrl: null, locale: 'de' };
 const DEV_CSRF = 'dev-csrf-token-0000000000000000';

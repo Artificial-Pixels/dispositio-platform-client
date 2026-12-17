@@ -6,6 +6,11 @@ Alle Änderungen an `@dispositio/platform-client`, aus Sicht der Werkzeuge, die 
 
 ## [Unreleased]
 
+### Geändert
+
+- **Name im Entwicklungsmodus:** Ohne Plattform (`allowDevMode`) heißt das Schreibprogramm in `products` jetzt wie auf der Plattform
+  nur „Dispositio“ statt „Dispositio Novelist“. Der Schlüssel bleibt `novelist`.
+
 ## [1.3.0] - 2026-11-18
 
 ### Sicherheit
