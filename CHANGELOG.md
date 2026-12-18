@@ -6,6 +6,8 @@ Alle Änderungen an `@dispositio/platform-client`, aus Sicht der Werkzeuge, die 
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-18
+
 ### Geändert
 
 - **Name im Entwicklungsmodus:** Ohne Plattform (`allowDevMode`) heißt das Schreibprogramm in `products` jetzt wie auf der Plattform
