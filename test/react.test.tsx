@@ -14,6 +14,7 @@ const me = (access: ToolMe['access']): ToolMe => ({
   ],
   platformUrl: 'https://dispositio.app',
   dev: false,
+  notices: [],
 });
 
 describe('Adressen der Plattform', () => {

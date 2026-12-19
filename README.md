@@ -7,7 +7,7 @@ teilen Plattform und Werkzeuge bewusst nicht. Hintergrund und Plan: `dispositio-
 
 | Einstieg | Inhalt |
 |---|---|
-| `@dispositio/platform-client/contract` | zod-Schemas der internen Schnittstelle (`GET /internal/session`, Zugang, Zusammenfassung, `GET /api/me`), `platformLinks` |
+| `@dispositio/platform-client/contract` | zod-Schemas der internen Schnittstelle (`GET /internal/session`, Zugang, Zusammenfassung, Mitteilungen, `GET /api/me`), `platformLinks` |
 | `@dispositio/platform-client/server` | Fastify-Plugin `platformAuth`, `userIdOf`, `registerPlatformInternalRoutes` |
 | `@dispositio/platform-client/react` | `usePlatformSession`, `fetchToolMe`, `followPlatformRedirect`, `AccountMenu`, `LockedNotice`, `PlatformAvatar` |
 | `@dispositio/platform-client/styles/tokens.css` | Farben und Schriften (wie Novelist) |
@@ -37,6 +37,13 @@ registerPlatformInternalRoutes(app, { internalToken, deleteUser, summary });
 Abgewiesene Anfragen antworten mit 401 bzw. 403 und `details.redirect` (Anmeldung bzw. „kein Zugang“ auf der Plattform);
 `followPlatformRedirect(status, body)` im API-Client der Oberfläche leitet dorthin. Der Entwicklungsmodus (ohne `platformUrl`) meldet
 einen festen Testnutzer an; mit `devAccess: 'expired'` bzw. `'none'` lassen sich Sperrseite und Weiterleitung ausprobieren.
+
+**Mitteilungen** (seit 1.5.0): Die Verwaltung der Plattform schreibt kurze Mitteilungen (etwa eine geplante Wartung); sie kommen mit
+der Sitzung und stehen in `GET /api/me` unter `notices` (höchstens drei, wichtige zuerst, nur mit Zugang). Die Oberfläche zeigt sie als
+Fenster – Klartext, nie als HTML – und meldet das Schließen mit `POST /api/notices/<id>/seen` (Pfad: `noticeSeenPath(id)`; Sitzung und
+CSRF-Token wie jede schreibende Anfrage). Das Plugin reicht es an die Plattform weiter und verwirft die Sitzung im Zwischenspeicher,
+damit die Mitteilung nicht wiederkommt. Fehlerhafte Mitteilungen fallen einzeln weg; mit einer Plattform vor 1.5.0 ist die Liste
+leer. Im Entwicklungsmodus gibt es keine, `seen` antwortet 204.
 
 **Content-Security-Policy des Werkzeugs:** Profilbilder kommen von der Plattform – `img-src` braucht deren Adresse.
 

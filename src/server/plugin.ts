@@ -2,11 +2,13 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
   INTERNAL_SESSION_PATH,
+  internalNoticeSeenPath,
   internalSessionSchema,
   platformLinks,
   SESSION_TOKEN_HEADER,
   type Access,
   type InternalSession,
+  type Notice,
   type PlatformRedirectError,
   type PlatformUser,
   type ProductInfo,
@@ -34,6 +36,8 @@ export interface PlatformSession {
   allAccess: InternalSession['access'];
   products: ProductInfo[];
   expiresAt: Date;
+  /** Mitteilungen der Plattform für dieses Konto in diesem Werkzeug (seit 1.5.0) */
+  notices: Notice[];
   /** Entwicklungsmodus ohne Plattform */
   dev: boolean;
 }
@@ -87,6 +91,7 @@ export const DEV_USER: PlatformUser = { id: '00000000-0000-4000-8000-00000000000
 const DEV_CSRF = 'dev-csrf-token-0000000000000000';
 const NEGATIVE_TTL_MS = 5_000;
 const UNSAFE = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export class PlatformUnavailableError extends Error {}
 
@@ -128,6 +133,7 @@ export async function platformAuth(app: FastifyInstance, opts: PlatformAuthOptio
     // wie bei der Plattform: nur die Werkzeuge des Kontos – der Testnutzer hat nur dieses
     products: [{ key: opts.product, name: DEV_PRODUCT_NAMES[opts.product], url: null, status: 'live' }],
     expiresAt: new Date(Date.now() + 86_400_000),
+    notices: [],
     dev: true,
   });
 
@@ -162,7 +168,16 @@ export async function platformAuth(app: FastifyInstance, opts: PlatformAuthOptio
     if (!token || token.length > 200) return null;
     const s = await fetchSession(token);
     if (!s) return null;
-    return { user: s.user, csrfToken: s.csrfToken, access: s.access[opts.product], allAccess: s.access, products: s.products, expiresAt: new Date(s.sessionExpiresAt), dev: false };
+    return {
+      user: s.user,
+      csrfToken: s.csrfToken,
+      access: s.access[opts.product],
+      allAccess: s.access,
+      products: s.products,
+      expiresAt: new Date(s.sessionExpiresAt),
+      notices: s.notices,
+      dev: false,
+    };
   };
 
   /** Adresse, zu der die Oberfläche nach der Anmeldung zurückkehrt: die Seite, von der die Anfrage kam (sonst die Startseite) */
@@ -231,7 +246,45 @@ export async function platformAuth(app: FastifyInstance, opts: PlatformAuthOptio
 
   app.get(`${prefix}me`, { config: { platform: 'session' } }, async (req): Promise<ToolMe> => {
     const s = req.platform!;
-    return { user: s.user, csrfToken: s.csrfToken, product: opts.product, access: s.access, products: s.products, platformUrl: opts.publicPlatformUrl, dev: s.dev };
+    return {
+      user: s.user,
+      csrfToken: s.csrfToken,
+      product: opts.product,
+      access: s.access,
+      products: s.products,
+      platformUrl: opts.publicPlatformUrl,
+      dev: s.dev,
+      notices: s.notices,
+    };
+  });
+
+  /**
+   * Mitteilung geschlossen (seit 1.5.0): an die Plattform melden und die Sitzung im Zwischenspeicher verwerfen – sonst käme die
+   * Mitteilung mit `/api/me` noch bis zu einer Minute lang. Sitzung und CSRF-Token wie jede schreibende Anfrage. 204; 404, wenn es
+   * sie nicht gibt; 503, wenn die Plattform nicht antwortet. Im Entwicklungsmodus gibt es keine Mitteilungen, die Route antwortet 204.
+   */
+  app.post(`${prefix}notices/:id/seen`, { config: { platform: 'session' } }, async (req, reply) => {
+    if (dev) return reply.code(204).send();
+    const { id } = req.params as { id: string };
+    if (!UUID.test(id)) return reply.code(404).send({ code: 'not_found', message: 'Mitteilung nicht gefunden' });
+    const token = readCookie(req.headers.cookie, opts.cookieName)!;
+    let res: Response;
+    try {
+      res = await fetchImpl(`${opts.platformUrl!.replace(/\/+$/, '')}${internalNoticeSeenPath(id.toLowerCase())}`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${opts.internalToken}`, [SESSION_TOKEN_HEADER]: token, accept: 'application/json' },
+        signal: AbortSignal.timeout(5_000),
+      });
+    } catch (err) {
+      req.log.error({ err: { message: (err as Error).message } }, 'Plattform nicht erreichbar');
+      return reply.code(503).send({ code: 'internal', message: 'Die Plattform ist gerade nicht erreichbar.' });
+    }
+    if (res.status === 204 || res.status === 401) cache.delete(sha256(token));
+    if (res.status === 204) return reply.code(204).send();
+    if (res.status === 404) return reply.code(404).send({ code: 'not_found', message: 'Mitteilung nicht gefunden' });
+    if (res.status === 401) return deny(reply, 401, { code: 'unauthorized', message: 'Bitte melde dich an.', details: { redirect: links.login(returnTo(req)) } });
+    req.log.error({ status: res.status }, 'Mitteilung: Plattform antwortet unerwartet');
+    return reply.code(503).send({ code: 'internal', message: 'Die Plattform ist gerade nicht erreichbar.' });
   });
 }
 

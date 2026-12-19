@@ -6,6 +6,15 @@ Alle Änderungen an `@dispositio/platform-client`, aus Sicht der Werkzeuge, die 
 
 ## [Unreleased]
 
+### Hinzugefügt
+
+- **Mitteilungen der Plattform:** `GET /internal/session` und `GET /api/me` tragen `notices` – kurze Mitteilungen der Verwaltung, die
+  das Werkzeug als Fenster zeigt (`noticeSchema`: Titel, Klartext, höchstens ein Link nur mit `https`, Art `info`, `maintenance` oder
+  `important`, Beginn). Neu ist `POST {apiPrefix}notices/<id>/seen`: meldet der Plattform, dass das Fenster geschlossen wurde, und
+  verwirft die Sitzung im Zwischenspeicher, damit die Mitteilung nicht noch bis zu einer Minute lang kommt. Verträglich in beide
+  Richtungen: Eine Plattform ohne Mitteilungen ergibt eine leere Liste, eine fehlerhafte Mitteilung fällt einzeln weg, eine unbekannte
+  Art gilt als `info`. Wer `InternalSession` oder `ToolMe` selbst zusammensetzt (etwa in Tests), ergänzt `notices: []`.
+
 ## [1.4.0] - 2026-12-18
 
 ### Geändert

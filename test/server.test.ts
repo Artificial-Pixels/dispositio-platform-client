@@ -1,13 +1,22 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Access, InternalSession } from '../src/contract/index.js';
+import type { Access, InternalSession, Notice } from '../src/contract/index.js';
 import { platformAuth, readCookie, registerPlatformInternalRoutes, TtlCache, userIdOf, type PlatformAuthOptions } from '../src/server/index.js';
 
 const USER_ID = '6f1c2c1e-8a8e-4a57-9a3e-2f0c9a0b7d11';
 const TOKEN = 'i'.repeat(40);
 const CSRF = 'c'.repeat(32);
 
-const session = (novelist: Access): InternalSession => ({
+const NOTICE: Notice = {
+  id: '0b8f7a52-3f1e-4a8e-9a8d-6f2a1c9e0d41',
+  title: 'Wartung am Sonntag',
+  body: 'Kurz nicht erreichbar.',
+  link: null,
+  kind: 'maintenance',
+  startsAt: '2026-12-20T08:00:00.000Z',
+};
+
+const session = (novelist: Access, notices: Notice[] = []): InternalSession => ({
   user: { id: USER_ID, displayName: 'Anna', avatarUrl: null, locale: 'de' },
   csrfToken: CSRF,
   access: { novelist, quest: { status: 'none' } },
@@ -16,6 +25,7 @@ const session = (novelist: Access): InternalSession => ({
     { key: 'quest', name: 'Dispositio Quest', url: null, status: 'soon' },
   ],
   sessionExpiresAt: '2026-12-01T00:00:00.000Z',
+  notices,
 });
 
 /** Nachgebaute Plattform: Cookie-Wert → Sitzung */
@@ -172,6 +182,73 @@ describe('platformAuth: Zwischenspeicher und Ausfälle', () => {
   it('ohne internes Token mit Plattform-Adresse: Fehler beim Start', async () => {
     app = Fastify();
     await expect(app.register(platformAuth, { product: 'novelist', platformUrl: 'http://platform:3100', publicPlatformUrl: 'https://dispositio.app', cookieName: 'x' }).ready()).rejects.toThrow(/internalToken/);
+  });
+});
+
+describe('platformAuth: Mitteilungen', () => {
+  /** Plattform mit Sitzung und Mitteilung; „gesehen“ nimmt sie aus der Sitzung */
+  function platformWithNotice() {
+    let seen = false;
+    const calls: string[] = [];
+    const f = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const headers = init?.headers as Record<string, string>;
+      expect(headers.authorization).toBe(`Bearer ${TOKEN}`);
+      calls.push(`${init?.method ?? 'GET'} ${String(url)}`);
+      if (headers['x-session-token'] !== 't1') return new Response(null, { status: 401 });
+      if (String(url) === 'http://platform:3100/internal/session') {
+        return new Response(JSON.stringify(session({ status: 'active', source: 'beta', endsAt: null }, seen ? [] : [NOTICE])), { status: 200 });
+      }
+      if (String(url) === `http://platform:3100/internal/notices/${NOTICE.id}/seen`) {
+        seen = true;
+        return new Response(null, { status: 204 });
+      }
+      return new Response(JSON.stringify({ code: 'not_found' }), { status: 404 });
+    });
+    return { f, calls };
+  }
+
+  it('/api/me gibt sie weiter; „gesehen“ meldet die Plattform und leert den Zwischenspeicher – danach ist sie weg', async () => {
+    const { f, calls } = platformWithNotice();
+    await tool({}, f);
+    expect((await call('GET', '/api/me', 't1')).json().notices).toEqual([NOTICE]);
+    const seen = await call('POST', `/api/notices/${NOTICE.id}/seen`, 't1', { 'x-csrf-token': CSRF });
+    expect(seen.statusCode).toBe(204);
+    expect((await call('GET', '/api/me', 't1')).json().notices).toEqual([]);
+    expect(calls).toEqual([
+      'GET http://platform:3100/internal/session',
+      `POST http://platform:3100/internal/notices/${NOTICE.id}/seen`,
+      'GET http://platform:3100/internal/session',
+    ]);
+  });
+
+  it('„gesehen“ braucht Sitzung und CSRF-Token; unbekannte oder ungültige ID: 404, ohne die Plattform für Unsinn zu fragen', async () => {
+    const { f, calls } = platformWithNotice();
+    await tool({}, f);
+    expect((await call('POST', `/api/notices/${NOTICE.id}/seen`)).statusCode).toBe(401);
+    expect((await call('POST', `/api/notices/${NOTICE.id}/seen`, 't1')).statusCode).toBe(403);
+    expect((await call('POST', '/api/notices/keine-uuid/seen', 't1', { 'x-csrf-token': CSRF })).statusCode).toBe(404);
+    expect((await call('POST', '/api/notices/1b8f7a52-3f1e-4a8e-9a8d-6f2a1c9e0d41/seen', 't1', { 'x-csrf-token': CSRF })).statusCode).toBe(404);
+    expect(calls.filter((c) => c.startsWith('POST'))).toEqual(['POST http://platform:3100/internal/notices/1b8f7a52-3f1e-4a8e-9a8d-6f2a1c9e0d41/seen']);
+  });
+
+  it('Plattform nicht erreichbar: 503', async () => {
+    let down = false;
+    const f = vi.fn(async (url: string | URL | Request) => {
+      if (down) throw new TypeError('fetch failed');
+      expect(String(url)).toBe('http://platform:3100/internal/session');
+      return new Response(JSON.stringify(session({ status: 'active', source: 'beta', endsAt: null }, [NOTICE])), { status: 200 });
+    });
+    await tool({}, f);
+    await call('GET', '/api/me', 't1');
+    down = true;
+    expect((await call('POST', `/api/notices/${NOTICE.id}/seen`, 't1', { 'x-csrf-token': CSRF })).statusCode).toBe(503);
+  });
+
+  it('Entwicklungsmodus: keine Mitteilungen, „gesehen“ antwortet 204', async () => {
+    await tool({ platformUrl: null, internalToken: null });
+    const me = (await call('GET', '/api/me')).json();
+    expect(me.notices).toEqual([]);
+    expect((await call('POST', `/api/notices/${NOTICE.id}/seen`, undefined, { 'x-csrf-token': me.csrfToken })).statusCode).toBe(204);
   });
 });
 

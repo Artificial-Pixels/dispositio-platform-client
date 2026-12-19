@@ -45,6 +45,42 @@ export const productInfoSchema = z.object({
 });
 export type ProductInfo = z.infer<typeof productInfoSchema>;
 
+/** Art einer Mitteilung: `important` schließt nur mit „Verstanden“; `maintenance` kündigt eine Wartung an */
+export const NOTICE_KINDS = ['info', 'maintenance', 'important'] as const;
+export type NoticeKind = (typeof NOTICE_KINDS)[number];
+
+/**
+ * Mitteilung der Plattform (Verwaltung → Kommunikation), als Fenster im Werkzeug zu zeigen: Klartext (Absätze durch Leerzeilen) –
+ * nie als HTML einsetzen. Ein Link nur mit `https`, sonst fällt er weg; eine unbekannte Art gilt als `info`.
+ */
+export const noticeSchema = z.object({
+  id: z.uuid(),
+  title: z.string().min(1).max(200),
+  body: z.string().max(10_000),
+  link: z
+    .object({ url: z.url({ protocol: /^https$/ }), label: z.string().min(1).max(200) })
+    .nullable()
+    .catch(null),
+  kind: z.enum(NOTICE_KINDS).catch('info'),
+  /** Beginn (ohne eigenen: Veröffentlichung) */
+  startsAt: z.iso.datetime(),
+});
+export type Notice = z.infer<typeof noticeSchema>;
+
+/**
+ * Mitteilungen in Sitzung und `/api/me`: Was nicht zum Vertrag passt, fällt einzeln weg – eine fehlerhafte Mitteilung kostet nie die
+ * Anmeldung. Fehlt das Feld (Plattform älter als 1.5.0), ist die Liste leer.
+ */
+export const noticeListSchema = z
+  .array(z.unknown())
+  .catch([])
+  .transform((list): Notice[] =>
+    list.flatMap((n) => {
+      const r = noticeSchema.safeParse(n);
+      return r.success ? [r.data] : [];
+    }),
+  );
+
 /** Header mit dem Wert des Sitzungs-Cookies, den ein Werkzeug an `GET /internal/session` weiterreicht */
 export const SESSION_TOKEN_HEADER = 'x-session-token';
 export const INTERNAL_SESSION_PATH = '/internal/session';
@@ -60,8 +96,17 @@ export const internalSessionSchema = z.object({
    */
   products: z.array(productInfoSchema),
   sessionExpiresAt: z.iso.datetime(),
+  /**
+   * Mitteilungen für dieses Konto in diesem Werkzeug (seit 1.5.0): veröffentlicht, im Zeitraum, noch nicht gesehen – höchstens drei,
+   * wichtige zuerst. Nur bei Zugang zum Werkzeug.
+   */
+  notices: noticeListSchema.default([]),
 });
 export type InternalSession = z.infer<typeof internalSessionSchema>;
+
+/** `POST` mit Token und Sitzung (wie `GET /internal/session`): Mitteilung als gesehen merken; 204, 404 = gibt es nicht */
+export const INTERNAL_NOTICES_PATH = '/internal/notices';
+export const internalNoticeSeenPath = (noticeId: string): string => `${INTERNAL_NOTICES_PATH}/${encodeURIComponent(noticeId)}/seen`;
 
 /** `DELETE /internal/users/:id` beim Werkzeug: alle Daten des Nutzers löschen; 204, auch wenn nichts da ist. */
 export const internalUserPath = (userId: string): string => `/internal/users/${encodeURIComponent(userId)}`;
@@ -91,8 +136,13 @@ export const toolMeSchema = z.object({
   platformUrl: z.url(),
   /** Entwicklungsmodus ohne Plattform (fester Testnutzer) */
   dev: z.boolean(),
+  /** Mitteilungen als Fenster zu zeigen (seit 1.5.0); geschlossen: `POST {apiPrefix}notices/<id>/seen` */
+  notices: noticeListSchema.default([]),
 });
 export type ToolMe = z.infer<typeof toolMeSchema>;
+
+/** Pfad im Werkzeug, mit dem die Oberfläche eine Mitteilung als gesehen meldet (Sitzung und CSRF-Token wie jede schreibende Anfrage) */
+export const noticeSeenPath = (noticeId: string, apiPrefix = '/api/'): string => `${apiPrefix}notices/${encodeURIComponent(noticeId)}/seen`;
 
 /** Fehler der Werkzeug-API, wenn Sitzung oder Zugang fehlen: wohin die Oberfläche weiterleitet */
 export interface PlatformRedirectError {
