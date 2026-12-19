@@ -6,6 +6,8 @@ Alle Änderungen an `@dispositio/platform-client`, aus Sicht der Werkzeuge, die 
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-19
+
 ### Hinzugefügt
 
 - **Mitteilungen der Plattform:** `GET /internal/session` und `GET /api/me` tragen `notices` – kurze Mitteilungen der Verwaltung, die
